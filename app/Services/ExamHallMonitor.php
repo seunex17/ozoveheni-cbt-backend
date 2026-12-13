@@ -28,7 +28,7 @@ class ExamHallMonitor
     public function snapshot(): array
     {
         $started = now()->toISOString();
-        $participants = $this->participants()->with(['student:id,first_name,middle_name,last_name,reg_no,photo', 'attempt:id,status,submitted_at'])
+        $participants = $this->participants()->with(['student:id,first_name,middle_name,last_name,reg_no,photo', 'attempt:id,single_exam_id,status,submitted_at,device_id,computer_label', 'attempt.singleExam.exam:id,title', 'attempt.singleExam.course:id,name,code'])
             ->orderBy('id')->get()->unique('attempt_id')->map(fn (ExamHall $hall): array => $this->profile($hall))->values();
 
         return [
@@ -47,6 +47,13 @@ class ExamHallMonitor
 
         return [
             'attempt_id' => $hall->attempt_id,
+            'device_id' => $attempt->device_id,
+            'computer_label' => $attempt->computer_label,
+            'exam' => [
+                'title' => $attempt->singleExam->exam->title,
+                'course_name' => $attempt->singleExam->course->name,
+                'course_code' => $attempt->singleExam->course->code,
+            ],
             'student' => [
                 'name' => trim(implode(' ', array_filter([$student->first_name, $student->middle_name, $student->last_name]))),
                 'reg_no' => $student->reg_no,
@@ -70,7 +77,7 @@ class ExamHallMonitor
         DB::afterCommit(function () use ($operation, $attemptId): void {
             $participant = null;
             if ($operation === 'upsert') {
-                $hall = $this->participants()->where('attempt_id', $attemptId)->with(['student:id,first_name,middle_name,last_name,reg_no,photo', 'attempt:id,status,submitted_at'])->first();
+                $hall = $this->participants()->where('attempt_id', $attemptId)->with(['student:id,first_name,middle_name,last_name,reg_no,photo', 'attempt:id,single_exam_id,status,submitted_at,device_id,computer_label', 'attempt.singleExam.exam:id,title', 'attempt.singleExam.course:id,name,code'])->first();
                 if (! $hall) {
                     return;
                 }

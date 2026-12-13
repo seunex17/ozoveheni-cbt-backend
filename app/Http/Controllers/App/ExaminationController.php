@@ -88,7 +88,10 @@ class ExaminationController extends Controller
             'reg_no' => ['required', 'string', 'max:255'],
             'client' => ['sometimes', 'in:flutter,legacy'],
             'login_id' => ['required_if:client,flutter', 'nullable', 'uuid:4'],
+            'device_id' => ['sometimes', 'nullable', 'uuid'],
+            'computer_label' => ['sometimes', 'nullable', 'string', 'max:40'],
         ]);
+        $workstation = $this->workstationMetadata($input);
         $student = Student::where('reg_no', $input['reg_no'])->first();
         if (! $student) {
             return response()->json(['type' => 'error', 'message' => 'Student does not exist']);
@@ -107,7 +110,7 @@ class ExaminationController extends Controller
                     $this->session->fail('INVALID_ATTEMPT_TOKEN', 'Login recovery credentials are invalid.', 401);
                 }
 
-                return $this->loginResponse($existing, $token);
+                return $this->loginResponse($existing, $token, $workstation);
             }
         }
 
@@ -124,7 +127,7 @@ class ExaminationController extends Controller
             return response()->json(['type' => 'error', 'message' => 'No examination is currently accepting students.']);
         }
 
-        $attempt = DB::transaction(function () use ($student, $paper, $loginHash, $token): ?Attempt {
+        $attempt = DB::transaction(function () use ($student, $paper, $loginHash, $token, $workstation): ?Attempt {
             Student::whereKey($student->id)->lockForUpdate()->firstOrFail();
             if ($loginHash !== null) {
                 $recovered = Attempt::where('student_id', $student->id)->where('login_key_hash', $loginHash)->first();
@@ -146,21 +149,27 @@ class ExaminationController extends Controller
                 'single_exam_id' => $paper->id,
                 'access_token_hash' => $token === null ? null : hash('sha256', $token),
                 'login_key_hash' => $loginHash,
+                ...$workstation,
             ]);
         });
         if (! $attempt) {
             return response()->json(['type' => 'error', 'message' => 'You have already taken this exam. Resume with the original attempt credentials.']);
         }
 
-        return $this->loginResponse($attempt, $token);
+        return $this->loginResponse($attempt, $token, $workstation);
     }
 
-    private function loginResponse(Attempt $attempt, ?string $token): JsonResponse
+    /** @param array{device_id?: string, computer_label?: string|null} $workstation */
+    private function loginResponse(Attempt $attempt, ?string $token, array $workstation): JsonResponse
     {
-        return DB::transaction(function () use ($attempt, $token): JsonResponse {
+        return DB::transaction(function () use ($attempt, $token, $workstation): JsonResponse {
             $attempt = $this->findAttempt($attempt->id, true);
+            if ($token !== null && ! hash_equals($attempt->access_token_hash, hash('sha256', $token))) {
+                $this->session->fail('INVALID_ATTEMPT_TOKEN', 'Login recovery credentials are invalid.', 401);
+            }
+            $workstationChanged = $this->updateWorkstation($attempt, $workstation);
             $attempt->loadMissing('student.department:id,name');
-            $this->registerInHall($attempt);
+            $this->registerInHall($attempt, $workstationChanged);
 
             return response()->json([
                 'type' => 'start',
@@ -177,13 +186,47 @@ class ExaminationController extends Controller
         });
     }
 
-    private function registerInHall(Attempt $attempt): void
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array{device_id?: string, computer_label?: string|null}
+     */
+    private function workstationMetadata(array $input): array
+    {
+        $metadata = [];
+        if (! empty($input['device_id'])) {
+            $metadata['device_id'] = Str::lower($input['device_id']);
+        }
+        if (array_key_exists('computer_label', $input)) {
+            $label = trim($input['computer_label'] ?? '');
+            $metadata['computer_label'] = $label === '' ? null : $label;
+        }
+
+        return $metadata;
+    }
+
+    /** @param array{device_id?: string, computer_label?: string|null} $metadata */
+    private function updateWorkstation(Attempt $attempt, array $metadata): bool
+    {
+        $attempt->fill($metadata);
+        if (! $attempt->isDirty(['device_id', 'computer_label'])) {
+            return false;
+        }
+        $attempt->save();
+
+        return true;
+    }
+
+    private function registerInHall(Attempt $attempt, bool $workstationChanged = false): void
     {
         if ($attempt->status === 'completed' || $attempt->submitted_at !== null) {
+            if ($workstationChanged) {
+                app(ExamHallMonitor::class)->publish('upsert', $attempt->id);
+            }
+
             return;
         }
         $hall = ExamHall::firstOrCreate(['attempt_id' => $attempt->id], ['student_id' => $attempt->student_id]);
-        if ($hall->wasRecentlyCreated) {
+        if ($hall->wasRecentlyCreated || $workstationChanged) {
             app(ExamHallMonitor::class)->publish('upsert', $attempt->id);
         }
     }
@@ -198,7 +241,11 @@ class ExaminationController extends Controller
 
     public function resumeExam(Request $request): JsonResponse
     {
-        $input = $request->validate(['attempt_id' => ['required', 'integer', 'min:1']]);
+        $input = $request->validate([
+            'attempt_id' => ['required', 'integer', 'min:1'],
+            'device_id' => ['sometimes', 'nullable', 'uuid'],
+            'computer_label' => ['sometimes', 'nullable', 'string', 'max:40'],
+        ]);
 
         return DB::transaction(function () use ($input, $request): JsonResponse {
             $attempt = $this->findAttempt($input['attempt_id'], true);
@@ -208,7 +255,8 @@ class ExaminationController extends Controller
             $payload['student'] = $attempt->student;
             $payload['singleExam'] = $attempt->singleExam()->with(['course', 'exam'])->firstOrFail();
             $payload['questions'] = $attempt->status === 'completed' ? [] : $this->session->questions($attempt);
-            $this->registerInHall($attempt);
+            $workstationChanged = $this->updateWorkstation($attempt, $this->workstationMetadata($input));
+            $this->registerInHall($attempt, $workstationChanged);
             $payload['hall_token'] = null;
             $payload['heartbeat_interval_seconds'] = null;
             $payload['hall_heartbeat_required'] = false;

@@ -119,8 +119,11 @@ class StudentController extends Controller
         ]);
 
         if ($validate->fails()) {
-            return back()
-                ->withErrors($validate)->withInput();
+            return redirect()
+                ->back()
+                ->withErrors($validate)
+                ->withInput()
+                ->with('error', $validate->errors()->first());
         }
 
         if ($request->hasFile('photo')) {

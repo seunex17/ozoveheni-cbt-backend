@@ -120,7 +120,8 @@ test('staff snapshot retains submitted students but exposes only identity and ex
         ->assertJsonPath('participants.0.student.name', 'Ada Test Student')
         ->assertJsonPath('participants.0.status', 'ongoing')->assertJsonPath('participants.1.status', 'submitted')
         ->assertJsonMissingPath('participants.0.current_question_number')->assertJsonMissingPath('participants.0.last_seen_at')
-        ->assertJsonMissingPath('participants.0.monitor_token_hash')->assertJsonMissingPath('participants.0.exam')
+        ->assertJsonMissingPath('participants.0.monitor_token_hash')->assertJsonMissingPath('participants.0.questions')
+        ->assertJsonPath('participants.0.exam.title', 'Semester examination')
         ->assertHeader('Cache-Control', 'no-store, private');
 });
 

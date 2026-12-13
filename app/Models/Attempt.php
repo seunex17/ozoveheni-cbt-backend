@@ -28,6 +28,8 @@ class Attempt extends Model
         'question_order',
         'submission_id',
         'submission_payload_hash',
+        'device_id',
+        'computer_label',
     ];
 
     protected function casts(): array

@@ -2,6 +2,9 @@ import axios from "axios";
 
 export type HallParticipant = {
     attempt_id: number;
+    device_id?: string | null;
+    computer_label?: string | null;
+    exam?: { title: string; course_name: string; course_code: string };
     student: { name: string; reg_no: string; photo_url: string | null };
     status: "ongoing" | "submitted";
 };

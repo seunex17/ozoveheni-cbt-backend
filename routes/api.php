@@ -3,7 +3,28 @@
 use App\Http\Controllers\App\ExamHallProgressController;
 use App\Http\Controllers\App\ExaminationController;
 use App\Http\Controllers\App\PracticeController;
+use App\Http\Middleware\HealthCheckThrottle;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/health', function (): JsonResponse {
+    try {
+        DB::select('SELECT 1');
+
+        return response()->json([
+            'service' => 'ozoveheni-exam-api',
+            'status' => 'ok',
+        ])->header('Cache-Control', 'no-store, private');
+    } catch (Throwable $error) {
+        report($error);
+
+        return response()->json([
+            'service' => 'ozoveheni-exam-api',
+            'status' => 'unavailable',
+        ], 503)->header('Cache-Control', 'no-store, private');
+    }
+})->middleware(HealthCheckThrottle::class.':60,1')->name('api.health');
 
 Route::get('/load-questions/{department}/{set}/{attempt}', [ExaminationController::class, 'loadQuestions'])->name('exam.loadQuestions');
 

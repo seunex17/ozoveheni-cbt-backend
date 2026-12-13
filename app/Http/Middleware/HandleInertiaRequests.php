@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\ViewErrorBag;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -35,6 +36,16 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        if ($request->hasSession()) {
+            $errors = $request->session()->get('errors');
+            if ($errors !== null && ! $errors instanceof ViewErrorBag) {
+                $request->session()->forget('errors');
+                if (is_string($errors) && trim($errors) !== '' && ! $request->session()->has('error')) {
+                    $request->session()->flash('error', $errors);
+                }
+            }
+        }
+
         return [
             ...parent::share($request),
             'flash' => [
