@@ -22,6 +22,23 @@ class StudentResultService
 {
     public function __construct() {}
 
+    /** @return array<int, array{lowest: int, highest: int}> */
+    public static function courseExamScoreRanges(Exam $exam): array
+    {
+        $ranges = Report::where('exam_id', $exam->id)
+            ->select('course_id')->selectRaw('MIN(exam) AS lowest, MAX(exam) AS highest')
+            ->groupBy('course_id')->get();
+        $scores = [];
+        foreach ($ranges as $range) {
+            $scores[(int) $range->course_id] = [
+                'lowest' => (int) $range->getAttribute('lowest'),
+                'highest' => (int) $range->getAttribute('highest'),
+            ];
+        }
+
+        return $scores;
+    }
+
     public static function courseScore(Student $student, Course $course, Exam $exam, string $column)
     {
         return Report::where('student_id', $student->id)
@@ -140,14 +157,19 @@ class StudentResultService
 
     public static function remarks(Student $student, Exam $exam): string
     {
-        $score = self::calculateCGPA($student, $exam);
+        return self::remarkFromCGPA(self::calculateCGPA($student, $exam));
+    }
+
+    public static function remarkFromCGPA(float $cgpa): string
+    {
+        $score = round($cgpa, 2);
 
         return match (true) {
-            $score >= 3.5 => 'Distinction',
-            $score >= 3.0 => 'Upper Credit',
-            $score >= 2.5 => 'Lower Credit',
-            $score >= 2.0 => 'Pass',
-            default => 'Fail',
+            $score >= 3.5 => 'DISTINCTION',
+            $score >= 3.0 => 'UPPER CREDIT',
+            $score >= 2.5 => 'LOWER CREDIT',
+            $score >= 2.0 => 'PASS',
+            default => 'FAIL',
         };
     }
 
@@ -167,7 +189,7 @@ class StudentResultService
         }
 
         if ($reports->isEmpty()) {
-            return "";
+            return '';
         }
 
         if ($carryOverCount > 0) {

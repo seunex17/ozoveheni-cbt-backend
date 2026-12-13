@@ -14,7 +14,7 @@ class StudentLevelService
     ): int {
         $entryYear = static::parseEntryYear($set);
         $currentYear ??= (int) now()->format('Y');
-        $yearsIn = $currentYear - $entryYear;
+        $yearsIn = $currentYear - $entryYear + 1;
 
         if ($yearsIn < 1) {
             return 0; // Student hasn't started yet
