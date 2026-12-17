@@ -11,6 +11,46 @@ use Illuminate\Support\Facades\Storage;
 
 uses(RefreshDatabase::class);
 
+test('bulk slips keep student scores separate and use shared queries for the batch', function () {
+    ['exam' => $exam, 'student' => $student] = resultSlipFixture(12);
+    $other = Student::forceCreate([...$student->getAttributes(), 'id' => null, 'uuid' => (string) str()->uuid(), 'reg_no' => 'OCHST/ND/25/0148']);
+    foreach ($student->reports()->get() as $report) {
+        Report::create(['student_id' => $other->id, 'exam_id' => $exam->id, 'course_id' => $report->course_id, 'exam' => 0]);
+    }
+    $service = app(\App\Services\StudentResultSlipData::class);
+    \Illuminate\Support\Facades\DB::enableQueryLog();
+    $service->prepare($exam, collect([$student]));
+    $singleQueries = count(\Illuminate\Support\Facades\DB::getQueryLog());
+    \Illuminate\Support\Facades\DB::flushQueryLog();
+    $slips = $service->prepare($exam, collect([$student, $other]));
+    expect(count(\Illuminate\Support\Facades\DB::getQueryLog()))->toBe($singleQueries);
+    \Illuminate\Support\Facades\DB::disableQueryLog();
+    $firstPaper = $exam->singleExams()->first()->id;
+    expect($slips[0]['rows'][$firstPaper])->toBe(['exam' => 48, 'total' => 79, 'grade' => 'A']);
+    expect($slips[1]['rows'][$firstPaper])->toBe(['exam' => 0, 'total' => 0, 'grade' => 'F']);
+    expect($slips[1]['cgpa'])->toBe(0.0);
+    expect($slips[1]['remark'])->toBe('FAIL');
+    expect($slips[0]['scoreRanges'])->toBe($slips[1]['scoreRanges']);
+    $html = view('student-result-slip', compact('slips'))->render();
+    expect(substr_count($html, '<main class="page '))->toBe(2);
+    if ($previewPath = getenv('RESULT_SLIP_PREVIEW_DIR')) {
+        file_put_contents($previewPath.'/student-result-slips-bulk.html', $html);
+        file_put_contents($previewPath.'/student-result-slips-local.html', view('student-result-slip', [
+            'slips' => $slips, 'embedImages' => false,
+        ])->render());
+    }
+});
+
+test('bulk slip local image paths encode spaces and special characters', function () {
+    $fixture = resultSlipFixture(0);
+    Storage::fake('public');
+    $path = "students/Ada's passport #1.png";
+    Storage::disk('public')->put($path, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg=='));
+    $fixture['student']->photo = $path;
+    $html = view('student-result-slip', [...$fixture, 'embedImages' => false])->render();
+    expect($html)->toContain('file://', 'Ada%27s%20passport%20%231.png', 'alt="Student passport"')->not->toContain('base64,', 'NO PASSPORT');
+});
+
 function resultSlipFixture(int $count = 8): array
 {
     $department = Department::create(['uuid' => (string) str()->uuid(), 'name' => 'Community Health']);

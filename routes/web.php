@@ -126,6 +126,8 @@ Route::prefix('/dashboard')->middleware(['auth:web', AccountActiveMiddleware::cl
     // Printing
     Route::prefix('/print')->group(function () {
         Route::get('/result', [PrintController::class, 'result'])->name('print.result');
+        Route::post('/result/admin/pdf', [PrintController::class, 'adminPdf'])
+            ->middleware(IsAdminMiddleware::class)->name('print.adminPdf');
 
         Route::post('/result', [PrintController::class, 'resultPost'])->name('print.resultPost');
     });
